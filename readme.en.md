@@ -30,7 +30,12 @@ The Rust code in this repository contains no explicit uses of `unsafe`. Dependen
 Connect Pico and DAC ground together and connect the I2S data, BCLK and LRCLK pins listed above. Power the DAC according to its board specifications.
 
 ## Validation status
-On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, playback restart, and audible response to independent left/right slider adjustments have been confirmed. The left/right volume sliders appeared after clearing the driver cache and restarting Windows. Sustained streaming and other hosts remain untested. The firmware halts on errors such as buffer overruns, so test it on your setup before relying on it.
+On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, playback restart, and audible response to independent left/right slider adjustments have been confirmed. The left/right volume sliders appeared after clearing the driver cache and restarting Windows. These checks were performed before the receive-error and volume-processing changes. The updated firmware, sustained streaming, and other hosts remain untested on hardware. Unexpected panics still halt the firmware, so test it on your setup before relying on it.
+
+## Receive error diagnostics
+Packets with invalid lengths or insufficient space in the audio buffer are dropped whole and reception continues. On a USB receive buffer overflow, the firmware does not halt; it waits for USB reconfiguration before retrying reception. Stopping and restarting playback or reconnecting USB may be necessary.
+
+With a debug probe connected to the Pico 2 and the debug symbols from the built ELF, inspect `pico2_usb_audio::usb::RECEIVE_STATS`: `invalid_packets` counts invalid lengths, `dropped_packets` counts packets dropped for insufficient audio buffer space, and `receive_overflows` counts USB receive overflows. Consecutive retries of the same overflow count as one occurrence. Counters reset on power-up or Pico reset and wrap to zero after the 32-bit limit. They are not exposed through normal USB audio controls.
 
 ## How to Build
 Install Rust and Cargo, add the target, and build from the repository root. Windows also needs a host build toolchain:

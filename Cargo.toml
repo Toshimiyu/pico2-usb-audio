@@ -11,6 +11,7 @@ critical-section = "1.2"
 embassy-executor = { version = "0.9", features = ["arch-cortex-m", "executor-thread"] }
 embassy-futures = "0.1.2"
 embassy-rp = { version = "0.9", features = ["rp235xa", "time-driver", "critical-section-impl"] }
+embassy-sync = "0.7"
 embassy-usb = "0.5"
 fixed = "1"
 panic-halt = "1"

@@ -6,7 +6,7 @@ use embassy_rp::pio::{Config, Direction, FifoJoin, Pio, ShiftConfig, ShiftDirect
 use embassy_rp::{Peri, clocks};
 use fixed::types::U24F8;
 
-use crate::{ACTIVE, AUDIO, Irqs, SAMPLE_RATE};
+use crate::{ACTIVE, AUDIO, Irqs, SAMPLE_RATE, stream, usb};
 
 pub fn divider(rate: u32) -> u32 {
     crate::stream::divider(clocks::clk_sys_freq(), rate)
@@ -72,6 +72,10 @@ pub async fn output(
                 samples.fill(0);
             }
         });
+        let gains = usb::gains();
+        for sample in &mut samples {
+            *sample = stream::scale_frame(*sample, gains);
+        }
         sm0.tx().dma_push(dma.reborrow(), &samples, false).await;
     }
 }

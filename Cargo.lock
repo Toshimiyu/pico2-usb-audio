@@ -934,6 +934,7 @@ dependencies = [
  "embassy-executor",
  "embassy-futures",
  "embassy-rp",
+ "embassy-sync",
  "embassy-usb",
  "fixed",
  "panic-halt",

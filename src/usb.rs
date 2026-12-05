@@ -1,6 +1,8 @@
 use core::sync::atomic::Ordering;
 use embassy_rp::peripherals::USB;
 use embassy_rp::usb::{Driver, Endpoint, In, Out};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestType};
 use embassy_usb::descriptor::{SynchronizationType, UsageType};
 use embassy_usb::driver::{
@@ -9,12 +11,22 @@ use embassy_usb::driver::{
 use embassy_usb::types::InterfaceNumber;
 use embassy_usb::{Builder, Handler};
 
-use crate::{ACTIVE, AUDIO, MUTED, SAMPLE_RATE, audio, volume};
+use crate::{ACTIVE, AUDIO, MUTED, SAMPLE_RATE, audio, stream, volume};
 
 const OUT_ADDRESS: u8 = 0x01;
 const FEEDBACK_ADDRESS: u8 = 0x82;
 const MAX_PACKET: usize = 196;
 static VOLUME: volume::Volumes = volume::Volumes::new();
+static RECEIVE_STATS: stream::ReceiveStats = stream::ReceiveStats::new();
+static RECEIVE_RECONFIGURED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+pub fn gains() -> [i32; 2] {
+    if MUTED.load(Ordering::Relaxed) {
+        [0, 0]
+    } else {
+        VOLUME.gains()
+    }
+}
 
 pub struct AudioControl;
 
@@ -31,11 +43,14 @@ impl Handler for AudioControl {
     fn reset(&mut self) {
         ACTIVE.store(false, Ordering::Relaxed);
         critical_section::with(|cs| AUDIO.borrow(cs).borrow_mut().clear());
+        RECEIVE_RECONFIGURED.signal(());
     }
 
     fn configured(&mut self, configured: bool) {
         if !configured {
             self.reset();
+        } else {
+            RECEIVE_RECONFIGURED.signal(());
         }
     }
 
@@ -43,6 +58,7 @@ impl Handler for AudioControl {
         if iface == InterfaceNumber(1) {
             ACTIVE.store(alternate == 1, Ordering::Relaxed);
             critical_section::with(|cs| AUDIO.borrow(cs).borrow_mut().clear());
+            RECEIVE_RECONFIGURED.signal(());
         }
     }
 
@@ -64,8 +80,13 @@ impl Handler for AudioControl {
                 if rate != 44_100 && rate != 48_000 {
                     false
                 } else {
-                    SAMPLE_RATE.store(rate, Ordering::Relaxed);
-                    critical_section::with(|cs| AUDIO.borrow(cs).borrow_mut().clear());
+                    critical_section::with(|cs| {
+                        stream::update_sample_rate(
+                            &SAMPLE_RATE,
+                            rate,
+                            &mut AUDIO.borrow(cs).borrow_mut(),
+                        );
+                    });
                     true
                 }
             }
@@ -152,30 +173,33 @@ pub fn add_audio<'d>(
 
 pub async fn receive(mut out: Endpoint<'_, USB, Out>) {
     let mut bytes = [0; MAX_PACKET];
+    let mut overflow_pending = false;
     loop {
         out.wait_enabled().await;
         loop {
             match out.read(&mut bytes).await {
-                Ok(len) if len % 4 == 0 => {
-                    let gains = if MUTED.load(Ordering::Relaxed) {
-                        [0, 0]
-                    } else {
-                        VOLUME.gains()
-                    };
-                    critical_section::with(|cs| {
-                        let mut buffer = AUDIO.borrow(cs).borrow_mut();
-                        for sample in bytes[..len].chunks_exact(4) {
-                            let frame = crate::stream::pcm_frame(
-                                [sample[0], sample[1], sample[2], sample[3]],
-                                gains,
-                            );
-                            assert!(buffer.push(frame), "audio buffer overrun");
-                        }
+                Ok(len) => {
+                    overflow_pending = false;
+                    let result = critical_section::with(|cs| {
+                        AUDIO.borrow(cs).borrow_mut().push_packet(&bytes[..len])
                     });
+                    RECEIVE_STATS.record_packet(result);
                 }
-                Ok(_) => panic!("invalid USB audio packet length"),
-                Err(EndpointError::Disabled) => break,
-                Err(EndpointError::BufferOverflow) => panic!("USB audio packet exceeds buffer"),
+                Err(EndpointError::Disabled) => {
+                    overflow_pending = false;
+                    break;
+                }
+                Err(EndpointError::BufferOverflow) => {
+                    if !overflow_pending {
+                        RECEIVE_STATS
+                            .receive_overflows
+                            .fetch_add(1, Ordering::Relaxed);
+                        overflow_pending = true;
+                    }
+                    // The RP driver rearms the endpoint on USB reconfiguration, not on overflow.
+                    RECEIVE_RECONFIGURED.wait().await;
+                    out.wait_enabled().await;
+                }
             }
         }
     }

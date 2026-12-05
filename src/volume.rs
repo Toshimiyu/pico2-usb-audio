@@ -12,7 +12,7 @@ const GAIN: [u16; 91] = [
     0x0104, 0x0124, 0x0147, 0x016f, 0x019c, 0x01ce, 0x0207, 0x0246, 0x028d, 0x02dd, 0x0337, 0x039b,
     0x040c, 0x048a, 0x0518, 0x05b7, 0x066a, 0x0732, 0x0813, 0x090f, 0x0a2a, 0x0b68, 0x0ccc, 0x0e5c,
     0x101d, 0x1214, 0x1449, 0x16c3, 0x198a, 0x1ca7, 0x2026, 0x2413, 0x287a, 0x2d6a, 0x32f5, 0x392c,
-    0x4026, 0x47fa, 0x50c3, 0x5a9d, 0x65ac, 0x7214, 0x7fff,
+    0x4026, 0x47fa, 0x50c3, 0x5a9d, 0x65ac, 0x7214, 0x8000,
 ];
 
 pub struct Volumes {
@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn channel_levels_are_independent() {
         let levels = Volumes::new();
-        assert_eq!(levels.gains(), [0x7fff, 0x7fff]);
+        assert_eq!(levels.gains(), [0x8000, 0x8000]);
         assert!(levels.set(1, -6 * 256));
         assert_eq!(levels.get(1), Some(-6 * 256));
         assert_eq!(levels.get(2), Some(0));
@@ -86,7 +86,7 @@ mod tests {
         assert!(!levels.set(3, 0));
         assert!(!levels.set(1, MIN - 1));
         assert!(!levels.set(2, 1));
-        assert_eq!(levels.gains(), [0x7fff, 0x7fff]);
+        assert_eq!(levels.gains(), [0x8000, 0x8000]);
         assert!(levels.set(1, MIN));
         assert!(levels.set(2, 0));
     }
