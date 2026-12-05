@@ -220,10 +220,10 @@ pub async fn receive(mut out: Endpoint<'_, USB, Out>) {
             match out.read(&mut bytes).await {
                 Ok(len) => {
                     overflow_pending = false;
-                    let result = critical_section::with(|cs| {
-                        AUDIO.borrow(cs).borrow_mut().push_packet(&bytes[..len])
+                    critical_section::with(|cs| {
+                        let result = AUDIO.borrow(cs).borrow_mut().push_packet(&bytes[..len]);
+                        RECEIVE_STATS.record_packet(len, result);
                     });
-                    RECEIVE_STATS.record_packet(result);
                 }
                 Err(EndpointError::Disabled) => {
                     overflow_pending = false;
@@ -231,9 +231,7 @@ pub async fn receive(mut out: Endpoint<'_, USB, Out>) {
                 }
                 Err(EndpointError::BufferOverflow) => {
                     if !overflow_pending {
-                        RECEIVE_STATS
-                            .receive_overflows
-                            .fetch_add(1, Ordering::Relaxed);
+                        critical_section::with(|_| RECEIVE_STATS.record_overflow());
                         overflow_pending = true;
                     }
                     // The RP driver rearms the endpoint on USB reconfiguration, not on overflow.
@@ -260,20 +258,32 @@ pub async fn feedback(mut ep: Endpoint<'_, USB, In>) {
                 FEEDBACK_RECONFIGURED.wait().await;
                 continue;
             }
-            let (rate, level, playing, generation, reset_generation, suspend) =
-                critical_section::with(|cs| {
-                    let buffer = AUDIO.borrow(cs).borrow();
-                    (
-                        SAMPLE_RATE.load(Ordering::Relaxed),
-                        buffer.len(),
-                        ACTIVE.load(Ordering::Relaxed) && buffer.playing(),
-                        buffer.generation(),
-                        RESET_GENERATION.load(Ordering::Relaxed),
-                        *SUSPEND_EVENT.borrow(cs).borrow(),
-                    )
-                });
+            let (
+                now_us,
+                rate,
+                level,
+                playing,
+                generation,
+                reset_generation,
+                suspend,
+                frames,
+                faults,
+            ) = critical_section::with(|cs| {
+                let buffer = AUDIO.borrow(cs).borrow();
+                (
+                    Instant::now().as_micros(),
+                    SAMPLE_RATE.load(Ordering::Relaxed),
+                    buffer.len(),
+                    ACTIVE.load(Ordering::Relaxed) && buffer.playing(),
+                    buffer.generation(),
+                    RESET_GENERATION.load(Ordering::Relaxed),
+                    *SUSPEND_EVENT.borrow(cs).borrow(),
+                    RECEIVE_STATS.received_frames.load(Ordering::Relaxed),
+                    RECEIVE_STATS.measurement_generation.load(Ordering::Relaxed),
+                )
+            });
             let sample = feedback::Sample {
-                now_us: Instant::now().as_micros(),
+                now_us,
                 rate,
                 sys_hz: embassy_rp::clocks::clk_sys_freq(),
                 divider: audio::divider(rate),
@@ -283,6 +293,8 @@ pub async fn feedback(mut ep: Endpoint<'_, USB, In>) {
                 reset_generation,
                 suspend_generation: suspend.0,
                 suspended_at_us: suspend.1,
+                received_frames: frames,
+                receive_generation: faults,
             };
             let value = controller.update(sample);
             let bytes = value.to_le_bytes();

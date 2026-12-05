@@ -7,6 +7,8 @@ mod test_stream;
 
 const REFRESH_US: u64 = 4_000;
 const MAX_SAMPLE_GAP_US: u64 = 20_000;
+const HOST_RATE_WINDOW_US: u64 = 250_000;
+const HOST_FEEDBACK_GAIN: f32 = 0.01;
 const WARMUP_US: u32 = 5_000_000;
 const HALF_WINDOW_US: u32 = 15_000_000;
 const WINDOW_US: u32 = 2 * HALF_WINDOW_US;
@@ -23,6 +25,8 @@ pub struct Sample {
     pub reset_generation: u32,
     pub suspend_generation: u32,
     pub suspended_at_us: u64,
+    pub received_frames: u32,
+    pub receive_generation: u32,
 }
 
 pub struct Feedback {
@@ -37,6 +41,8 @@ pub struct Feedback {
     integral_hz: f32,
     transient_us: u32,
     offset: OffsetEstimate,
+    host_rate: HostRate,
+    last_feedback_hz: Option<f32>,
 }
 
 impl Feedback {
@@ -53,6 +59,8 @@ impl Feedback {
             integral_hz: 0.0,
             transient_us: 0,
             offset: OffsetEstimate::new(),
+            host_rate: HostRate::new(),
+            last_feedback_hz: None,
         }
     }
 
@@ -62,6 +70,8 @@ impl Feedback {
             self.streaming = false;
         }
         self.last_update_us = None;
+        self.host_rate.reset();
+        self.last_feedback_hz = None;
     }
 
     pub fn update(&mut self, sample: Sample) -> u32 {
@@ -85,6 +95,12 @@ impl Feedback {
             self.stop(sample.now_us);
         }
 
+        let host_rate = self.host_rate.update(
+            sample.now_us,
+            sample.received_frames,
+            sample.receive_generation,
+            sample.playing,
+        );
         if self
             .last_update_us
             .is_some_and(|last| sample.now_us.saturating_sub(last) < REFRESH_US)
@@ -119,7 +135,11 @@ impl Feedback {
             let (kp, ki) = rate_gains(rate);
             let ki = ki * gain_scale;
             let error = self.target - self.filtered_level;
-            let proportional = kp * gain_scale * error;
+            let host_correction = match (host_rate, self.last_feedback_hz) {
+                (Some(host), Some(previous)) => HOST_FEEDBACK_GAIN * (host as f32 - previous),
+                _ => 0.0,
+            };
+            let proportional = kp * gain_scale * error + host_correction;
             let boost = ((error - 128.0) / 384.0).clamp(0.0, 1.0);
             let output_limit = rate * (100.0 + 900.0 * boost) * 0.000_001;
             let integral_limit = rate * 100.0 * 0.000_001;
@@ -143,8 +163,70 @@ impl Feedback {
             );
             adjustment
         };
-        self.last_value = ((actual_rate + adjustment) * (16384.0 / 1000.0) + 0.5) as u32;
+        let feedback_hz = actual_rate + adjustment;
+        self.last_feedback_hz = Some(feedback_hz);
+        self.last_value = (feedback_hz * (16384.0 / 1000.0) + 0.5) as u32;
         self.last_value
+    }
+}
+
+struct HostRate {
+    window: Option<(u64, u32)>,
+    last_observation: Option<(u64, u32)>,
+    last_progress_us: u64,
+    receive_generation: u32,
+    rate: Option<u32>,
+}
+
+impl HostRate {
+    const fn new() -> Self {
+        Self {
+            window: None,
+            last_observation: None,
+            last_progress_us: 0,
+            receive_generation: 0,
+            rate: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.window = None;
+        self.last_observation = None;
+        self.rate = None;
+    }
+
+    fn update(&mut self, now: u64, frames: u32, generation: u32, playing: bool) -> Option<u32> {
+        if !playing {
+            self.reset();
+            return None;
+        }
+        if generation != self.receive_generation {
+            self.reset();
+            self.receive_generation = generation;
+        }
+        if let Some((last_time, last_frames)) = self.last_observation {
+            if now < last_time || now - last_time > MAX_SAMPLE_GAP_US {
+                self.reset();
+            } else if frames != last_frames {
+                self.last_progress_us = now;
+            } else if now.saturating_sub(self.last_progress_us) > MAX_SAMPLE_GAP_US {
+                self.reset();
+            }
+        }
+        self.last_observation = Some((now, frames));
+        let Some((start, initial_frames)) = self.window else {
+            self.window = Some((now, frames));
+            self.last_progress_us = now;
+            return None;
+        };
+        let elapsed = now - start;
+        if elapsed >= HOST_RATE_WINDOW_US {
+            let count = u64::from(frames.wrapping_sub(initial_frames));
+            let rate = (count * 1_000_000 + elapsed / 2) / elapsed;
+            self.rate = u32::try_from(rate).ok().filter(|rate| *rate != 0);
+            self.window = Some((now, frames));
+        }
+        self.rate
     }
 }
 
@@ -215,6 +297,8 @@ mod tests {
             reset_generation: 0,
             suspend_generation: 0,
             suspended_at_us: 0,
+            received_frames: 0,
+            receive_generation: 0,
         }
     }
 
@@ -240,6 +324,119 @@ mod tests {
         assert_eq!(conditional_integral(0.0, -0.1, 2.0, 1.0, 0.5), -0.1);
         assert_eq!(conditional_integral(0.0, 0.1, -2.0, 1.0, 0.5), 0.1);
         assert_eq!(conditional_integral(0.4, 0.3, 0.0, 1.0, 0.5), 0.5);
+    }
+
+    #[test]
+    fn host_rate_window_measures_packetized_rates_and_counter_wrap() {
+        for rate in [44_100, 48_000] {
+            let mut host = HostRate::new();
+            let initial = u32::MAX - 100;
+            assert_eq!(host.update(0, initial, 0, true), None);
+            for tick in 1..250 {
+                let frames = initial.wrapping_add(rate * tick / 1000);
+                assert_eq!(host.update(u64::from(tick) * 1000, frames, 0, true), None);
+            }
+            let frames = initial.wrapping_add(rate / 4);
+            assert_eq!(host.update(250_000, frames, 0, true), Some(rate));
+        }
+    }
+
+    #[test]
+    fn host_rate_discards_stale_windows_on_faults_gaps_and_stop() {
+        let mut host = HostRate::new();
+        for tick in 0..=250 {
+            host.update(tick * 1000, (tick * 48) as u32, 0, true);
+        }
+        assert_eq!(host.rate, Some(48_000));
+        assert_eq!(host.update(251_000, 12_048, 1, true), None);
+        for tick in 252..=501 {
+            host.update(tick * 1000, (tick * 48) as u32, 1, true);
+        }
+        assert_eq!(host.rate, Some(48_000));
+        assert_eq!(host.update(522_000, 25_056, 1, true), None);
+        for tick in 523..=772 {
+            host.update(tick * 1000, (tick * 48) as u32, 1, true);
+        }
+        assert_eq!(host.rate, Some(48_000));
+        for tick in 773..=793 {
+            host.update(tick * 1000, 37_056, 1, true);
+        }
+        assert_eq!(host.rate, None);
+        assert_eq!(host.update(794_000, 37_104, 1, false), None);
+        assert_eq!(host.update(795_000, 37_152, 1, true), None);
+    }
+
+    #[test]
+    fn host_feedback_difference_affects_pi_and_respects_output_limits() {
+        for extra_frames in [-1000i32, -40, 40, 1000] {
+            let mut feedback = Feedback::new(2048);
+            for tick in 0..250 {
+                let mut input = sample(tick * 1000, 48_000, 2048, true);
+                input.received_frames = (tick * 48) as u32;
+                feedback.update(input);
+            }
+            let previous = feedback.last_feedback_hz.unwrap();
+            let mut input = sample(250_000, 48_000, 2048, true);
+            input.received_frames = (12_000 + extra_frames) as u32;
+            feedback.update(input);
+            let mut input = sample(252_000, 48_000, 2048, true);
+            input.received_frames = (12_096 + extra_frames) as u32;
+            let actual = feedback.update(input) as f32 * 1000.0 / 16384.0;
+            let host_rate = (12_000 + extra_frames) as f32 * 4.0;
+            let expected = 48_000.0 + (0.01 * (host_rate - previous)).clamp(-4.8, 4.8);
+            assert!((actual - expected).abs() < 0.04, "{actual} != {expected}");
+            assert_eq!(feedback.integral_hz, 0.0);
+        }
+    }
+
+    #[test]
+    fn host_correction_participates_in_anti_windup() {
+        let mut feedback = Feedback::new(2048);
+        for tick in 0..250 {
+            let mut input = sample(tick * 1000, 48_000, 2000, true);
+            input.received_frames = (tick * 48) as u32;
+            feedback.update(input);
+        }
+        feedback.integral_hz = 0.0;
+        let mut input = sample(250_000, 48_000, 2000, true);
+        input.received_frames = 13_000;
+        feedback.update(input);
+        let mut input = sample(252_000, 48_000, 2000, true);
+        input.received_frames = 13_096;
+        feedback.update(input);
+        assert_eq!(feedback.integral_hz, 0.0);
+    }
+
+    #[test]
+    fn stream_changes_and_suspension_clear_host_rate() {
+        let mut feedback = Feedback::new(2048);
+        for tick in 0..=250 {
+            let mut input = sample(tick * 1000, 48_000, 2048, true);
+            input.received_frames = (tick * 48) as u32;
+            feedback.update(input);
+        }
+        assert_eq!(feedback.host_rate.rate, Some(48_000));
+        let mut changed = sample(251_000, 44_100, 2048, true);
+        changed.generation = 1;
+        changed.received_frames = 12_044;
+        feedback.update(changed);
+        assert_eq!(feedback.host_rate.rate, None);
+        for tick in 252..=501 {
+            let mut input = sample(tick * 1000, 44_100, 2048, true);
+            input.generation = 1;
+            input.received_frames = 12_044 + ((tick - 251) * 44_100 / 1000) as u32;
+            feedback.update(input);
+        }
+        assert_eq!(feedback.host_rate.rate, Some(44_100));
+        let mut resumed = sample(502_000, 44_100, 2048, true);
+        resumed.generation = 1;
+        resumed.suspend_generation = 1;
+        resumed.suspended_at_us = 501_500;
+        resumed.received_frames = 23_113;
+        feedback.update(resumed);
+        assert_eq!(feedback.host_rate.rate, None);
+        feedback.stop(503_000);
+        assert_eq!(feedback.last_feedback_hz, None);
     }
 
     #[test]
@@ -380,6 +577,7 @@ mod tests {
                 let mut host_phase = 0.0;
                 let mut dma_phase = 0.0;
                 let mut started = false;
+                let mut received_frames = 0u32;
                 let packet = [0; 196];
                 let mut output = [0; 48];
                 for tick in 1..=180_000 {
@@ -388,6 +586,7 @@ mod tests {
                     host_phase -= frames as f64;
                     assert!(frames <= 49);
                     assert_eq!(buffer.push_packet(&packet[..frames * 4]), Ok(()));
+                    received_frames = received_frames.wrapping_add(frames as u32);
                     dma_phase += actual / 1000.0;
                     if dma_phase >= 48.0 {
                         dma_phase -= 48.0;
@@ -397,12 +596,18 @@ mod tests {
                         buffer.fill(&mut output);
                         started |= buffer.playing();
                     }
-                    let input = sample(tick * 1_000, rate, buffer.len(), buffer.playing());
+                    let mut input = sample(tick * 1_000, rate, buffer.len(), buffer.playing());
+                    input.received_frames = received_frames;
                     value = feedback.update(input);
                 }
                 assert!(started);
                 assert!((buffer.len() as i32 - 2048).abs() < 150);
-                assert!(feedback.offset.saved_ppm.is_some());
+                let offset = feedback.offset.saved_ppm.expect("clock offset estimate");
+                assert!(
+                    (f64::from(offset) + drift_ppm).abs() < 12.0,
+                    "rate={rate}, drift={drift_ppm}, estimated={offset}"
+                );
+                assert!(feedback.host_rate.rate.is_some());
             }
         }
     }

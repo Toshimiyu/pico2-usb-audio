@@ -34,7 +34,7 @@ The stereo audio ring holds 4096 frames; the playback start threshold and feedba
 
 The level filter is initialized from the actual buffer level after preparing the first playback DMA block. Rate-proportional proportional gain and conditional integration control the buffer level. During stable playback, a clock offset is estimated from a 30-second window following a 5-second warmup and used to seed the integrator on subsequent streams and rate changes. Unreliable measurements are rejected; estimates are invalidated on USB reset or disconnect and expire after one hour stopped. Suspension discards the partial measurement window.
 
-This controller is adapted from Pico2_UAC12_USBDDC, but does not include that implementation's host-versus-feedback rate correction because this firmware does not measure host reception rate. The updated controller has been tested on hardware, but long-term stability remains unverified.
+This controller is adapted from Pico2_UAC12_USBDDC. During playback, received USB frames are measured every 250 ms using the local timer; 1% of the difference between the measured host rate and the previous feedback rate is added to the proportional term. Valid-length frames dropped because the ring is full are included in the received count. Receive errors, stream stops or changes, suspension, USB reset, observation gaps or receive interruptions over 20 ms discard the measurement; correction remains disabled until a new window completes. The measurement is not USB SOF-based and includes jitter from host packet timing and task scheduling.
 
 ## Hardware Requirements
 - **Raspberry Pi Pico 2** (RP2350)
@@ -46,7 +46,7 @@ Connect Pico and DAC ground together and connect the I2S data, BCLK and LRCLK pi
 ## Validation status
 On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, playback restart, and audible response to independent left/right slider adjustments have been confirmed. The left/right volume sliders appeared after clearing the driver cache and restarting Windows. These checks were performed before the receive-error and volume-processing changes.
 
-The firmware with the updated feedback controller has been tested on hardware; sample-rate switching produced no audible clicks or dropouts. Sustained streaming and other hosts remain unverified. Unexpected panics still halt the firmware, so test it on your setup before relying on it.
+The firmware with host-rate correction has been tested on hardware; sample-rate switching produced no audible clicks or dropouts. Sustained streaming and other hosts remain unverified. Unexpected panics still halt the firmware, so test it on your setup before relying on it.
 
 The descriptors, host OS controls and actual mute behavior have not been verified on hardware since individual channel mute was added.
 

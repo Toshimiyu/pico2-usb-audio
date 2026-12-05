@@ -103,6 +103,8 @@ pub struct ReceiveStats {
     pub invalid_packets: AtomicU32,
     pub dropped_packets: AtomicU32,
     pub receive_overflows: AtomicU32,
+    pub received_frames: AtomicU32,
+    pub measurement_generation: AtomicU32,
 }
 
 impl ReceiveStats {
@@ -111,16 +113,33 @@ impl ReceiveStats {
             invalid_packets: AtomicU32::new(0),
             dropped_packets: AtomicU32::new(0),
             receive_overflows: AtomicU32::new(0),
+            received_frames: AtomicU32::new(0),
+            measurement_generation: AtomicU32::new(0),
         }
     }
 
-    pub fn record_packet(&self, result: Result<(), PacketError>) {
-        let counter = match result {
-            Ok(()) => return,
-            Err(PacketError::InvalidLength) => &self.invalid_packets,
-            Err(PacketError::BufferFull) => &self.dropped_packets,
-        };
-        counter.fetch_add(1, Ordering::Relaxed);
+    pub fn record_packet(&self, len: usize, result: Result<(), PacketError>) {
+        match result {
+            Ok(()) => {
+                self.received_frames
+                    .fetch_add((len / 4) as u32, Ordering::Relaxed);
+            }
+            Err(PacketError::InvalidLength) => {
+                self.invalid_packets.fetch_add(1, Ordering::Relaxed);
+                self.measurement_generation.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(PacketError::BufferFull) => {
+                self.received_frames
+                    .fetch_add((len / 4) as u32, Ordering::Relaxed);
+                self.dropped_packets.fetch_add(1, Ordering::Relaxed);
+                self.measurement_generation.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn record_overflow(&self) {
+        self.receive_overflows.fetch_add(1, Ordering::Relaxed);
+        self.measurement_generation.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -220,11 +239,16 @@ mod tests {
         for i in 0..CAPACITY - 1 {
             assert_eq!(push_frame(&mut buffer, i as u32), Ok(()));
         }
-        stats.record_packet(buffer.push_packet(&[1, 2, 3]));
-        stats.record_packet(buffer.push_packet(&[1; 8]));
-        stats.record_packet(Ok(()));
+        stats.record_packet(3, buffer.push_packet(&[1, 2, 3]));
+        stats.record_packet(8, buffer.push_packet(&[1; 8]));
+        stats.record_packet(4, Ok(()));
         assert_eq!(stats.invalid_packets.load(Ordering::Relaxed), 1);
         assert_eq!(stats.dropped_packets.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.received_frames.load(Ordering::Relaxed), 3);
+        assert_eq!(stats.measurement_generation.load(Ordering::Relaxed), 2);
+        stats.record_overflow();
+        assert_eq!(stats.receive_overflows.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.measurement_generation.load(Ordering::Relaxed), 3);
         assert_eq!(buffer.len(), CAPACITY - 1);
         assert_eq!(buffer.push_packet(&[0x34, 0x12, 0x78, 0x56]), Ok(()));
         assert_eq!(buffer.push_packet(&[]), Ok(()));
