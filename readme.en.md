@@ -1,18 +1,24 @@
-# Pico 2 USB Sound Card Playground (Standalone)
+# pico2-usb-audio
 
 [日本語](readme.md)
 
-This project turns a Raspberry Pi Pico 2 into a USB-DAC. Its experimental Rust firmware is based on the Raspberry Pi Pico Playground "USB Sound Card" example.
+**USB Audio Class 1.0 firmware for Raspberry Pi Pico 2 (RP2350)**
 
-## Overview
-Audio received from a host PC over USB is output to an external DAC via I2S.
+This experimental Rust firmware turns a Raspberry Pi Pico 2 into a USB-DAC, outputting audio received from a host PC to an external DAC via I2S.
 
-- **Core:** RP2350 (Cortex-M33)
-- **Audio Format:** 16-bit PCM Stereo @ 44.1kHz / 48kHz
-- **Output:** I2S (Data: GPIO 9, BCLK: GPIO 10, LRCLK: GPIO 11)
-- **USB stack:** Embassy USB
+## Features
+- **USB audio:** USB Audio Class 1.0 playback device using Embassy USB
+- **Audio format:** 16-bit stereo PCM, switchable between 44.1 kHz and 48 kHz
+- **Synchronization:** asynchronous isochronous transfers with playback-rate feedback
+- **Volume:** master mute and independent left/right volume controls
+- **I2S output:** PIO and DMA; data GPIO 9, BCLK GPIO 10, LRCLK GPIO 11
 
-The Rust firmware implements a USB Audio Class 1.0 playback device with isochronous transfers, feedback, master mute, independent left/right volume, and sample-rate switching. The host OS determines the volume controls shown and how overall volume is handled. It uses PIO and DMA for I2S output. 32-bit high-resolution audio is not supported.
+The host OS determines the volume controls shown and how overall volume is handled. 32-bit high-resolution audio is not supported.
+
+## Purpose and differences from the original C version
+Based on the Raspberry Pi Pico Playground "USB Sound Card" example, this project explores implementing USB audio on the RP2350 with Rust and Embassy USB while aiming for compatibility with standard USB audio drivers. See the validation status below for what has been tested on Pico 2 and Windows.
+
+The firmware replaces the original C version's Pico SDK USB stack with Embassy USB and provides independent left/right volume controls instead of master volume. The original C version is no longer included in this repository.
 
 ## Hardware Requirements
 - **Raspberry Pi Pico 2** (RP2350)

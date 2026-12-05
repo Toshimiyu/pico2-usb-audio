@@ -1,19 +1,26 @@
-# Pico 2 USB Sound Card Playground（スタンドアロン版）
+# pico2-usb-audio
 
 [English](readme.en.md)
 
-Raspberry Pi Pico 2 を USB-DAC として使用するプロジェクトです。Raspberry Pi Pico Playground の「USB Sound Card」サンプルを基にした、実験段階の Rust ファームウェアです。
+**USB Audio Class 1.0 firmware for Raspberry Pi Pico 2 (RP2350)**
 
-## 概要
+Raspberry Pi Pico 2 を USB-DAC として使用する、実験段階の Rust ファームウェアです。ホスト PC から USB で受信した音声を、外付け DAC に I2S で出力します。
 
-ホスト PC から USB で受信した音声を、外付け DAC に I2S で出力します。
+## 主な機能
 
-- **マイコン:** RP2350（Cortex-M33）
-- **音声形式:** 16 ビット PCM、ステレオ、44.1 kHz / 48 kHz
-- **I2S 出力:** データ GPIO 9、BCLK GPIO 10、LRCLK GPIO 11
-- **USB スタック:** Embassy USB
+- **USB オーディオ:** Embassy USB を使用した USB Audio Class 1.0 再生デバイス
+- **音声形式:** 16 ビット PCM、ステレオ、44.1 kHz / 48 kHz（切替対応）
+- **同期:** 非同期等時転送とフィードバックによる再生レートの同期
+- **音量:** マスターミュートと左右独立の音量調整
+- **I2S 出力:** PIO と DMA を使用。データ GPIO 9、BCLK GPIO 10、LRCLK GPIO 11
 
-ファームウェアは USB Audio Class 1.0 の再生デバイスとして動作し、等時転送とフィードバック、マスターミュート、左右別音量、サンプルレート切替を実装しています。音量の操作画面や全体音量の扱いはホスト OS に依存します。I2S 出力には PIO と DMA を使用します。32 ビットのハイレゾ音声には対応していません。
+音量の操作画面や全体音量の扱いはホスト OS に依存します。32 ビットのハイレゾ音声には対応していません。
+
+## 開発目的と旧 C 版との違い
+
+Raspberry Pi Pico Playground の「USB Sound Card」サンプルを基に、RP2350 上で Rust と Embassy USB を使った USB オーディオの実装を試し、標準 USB オーディオドライバーとの互換性を目指しています。Pico 2 と Windows での確認内容は下記の「動作確認状況」を参照してください。
+
+旧 C 版の Pico SDK USB スタックを Embassy USB に置き換え、マスター音量に代えて左右独立の音量調整を実装しています。旧 C 版は現在のリポジトリには含まれていません。
 
 ## 必要なハードウェア
 
