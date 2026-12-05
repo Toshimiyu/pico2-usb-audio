@@ -20,6 +20,8 @@ This project rewrites the Raspberry Pi Pico Playground "USB Sound Card" example 
 
 The firmware replaces the original C version's Pico SDK USB stack with Embassy USB and provides independent left/right volume controls instead of master volume. The original C version is no longer included in this repository.
 
+The Rust code in this repository contains no explicit uses of `unsafe`. Dependencies do use `unsafe` internally.
+
 ## Hardware Requirements
 - **Raspberry Pi Pico 2** (RP2350)
 - An I2S DAC (e.g., PCM5102 or similar)

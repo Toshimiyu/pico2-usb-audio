@@ -22,6 +22,8 @@ Raspberry Pi Pico Playground の「USB Sound Card」サンプルを Rust と Emb
 
 旧 C 版の Pico SDK USB スタックを Embassy USB に置き換え、マスター音量に代えて左右独立の音量調整を実装しています。旧 C 版は現在のリポジトリには含まれていません。
 
+このリポジトリの自作 Rust コードには、明示的な `unsafe` の使用はありません。依存ライブラリの内部では使用されています。
+
 ## 必要なハードウェア
 
 - Raspberry Pi Pico 2（RP2350）
