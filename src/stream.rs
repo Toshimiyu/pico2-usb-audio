@@ -63,11 +63,11 @@ pub fn feedback(sys_hz: u32, div: u32, level: i32) -> u32 {
     (nominal + (START_LEVEL as i32 - level) * 8).clamp(nominal - 1638, nominal + 1638) as u32
 }
 
-pub fn pcm_frame(bytes: [u8; 4], gain: i32) -> u32 {
+pub fn pcm_frame(bytes: [u8; 4], gains: [i32; 2]) -> u32 {
     let left = i16::from_le_bytes([bytes[0], bytes[1]]) as i32;
     let right = i16::from_le_bytes([bytes[2], bytes[3]]) as i32;
-    let left = ((left * gain) >> 15) as i16 as u16;
-    let right = ((right * gain) >> 15) as i16 as u16;
+    let left = ((left * gains[0]) >> 15) as i16 as u16;
+    let right = ((right * gains[1]) >> 15) as i16 as u16;
     (u32::from(left) << 16) | u32::from(right)
 }
 
@@ -89,8 +89,13 @@ mod tests {
 
     #[test]
     fn stereo_pcm_is_scaled_and_ordered_for_i2s() {
-        assert_eq!(pcm_frame([0x00, 0x40, 0x00, 0xc0], 16384), 0x2000_e000);
-        assert_eq!(pcm_frame([0xff, 0x7f, 0, 0x80], 0), 0);
+        assert_eq!(
+            pcm_frame([0x00, 0x40, 0x00, 0xc0], [16384, 16384]),
+            0x2000_e000
+        );
+        assert_eq!(pcm_frame([0x00, 0x40, 0x00, 0xc0], [0, 16384]), 0x0000_e000);
+        assert_eq!(pcm_frame([0x00, 0x40, 0x00, 0xc0], [16384, 0]), 0x2000_0000);
+        assert_eq!(pcm_frame([0xff, 0x7f, 0, 0x80], [0, 0]), 0);
     }
 
     #[test]

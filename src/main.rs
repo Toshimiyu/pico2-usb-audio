@@ -4,9 +4,10 @@
 mod audio;
 mod stream;
 mod usb;
+mod volume;
 
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU32};
+use core::sync::atomic::{AtomicBool, AtomicU32};
 use critical_section::Mutex;
 use embassy_executor::Spawner;
 use embassy_futures::join::join4;
@@ -22,7 +23,6 @@ bind_interrupts!(struct Irqs {
 });
 
 static SAMPLE_RATE: AtomicU32 = AtomicU32::new(44_100);
-static VOLUME: AtomicI16 = AtomicI16::new(0);
 static MUTED: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AUDIO: Mutex<RefCell<stream::Buffer>> = Mutex::new(RefCell::new(stream::Buffer::new()));

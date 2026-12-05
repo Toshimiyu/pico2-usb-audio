@@ -13,7 +13,7 @@ Audio received from a host PC over USB is output to an external DAC via I2S.
 - **C USB stack:** Pico SDK `pico_usb_device`
 - **Rust USB stack:** Embassy USB
 
-The Rust firmware implements a USB Audio Class 1.0 playback device with isochronous transfers, feedback, volume, mute and sample-rate switching. It uses PIO and DMA for I2S output. 32-bit high-resolution audio is not supported.
+The Rust firmware implements a USB Audio Class 1.0 playback device with isochronous transfers, feedback, master mute, independent left/right volume, and sample-rate switching. The host OS determines the volume controls shown and how overall volume is handled. It uses PIO and DMA for I2S output. 32-bit high-resolution audio is not supported.
 
 ## Hardware Requirements
 - **Raspberry Pi Pico 2** (RP2350)
@@ -23,7 +23,7 @@ The Rust firmware implements a USB Audio Class 1.0 playback device with isochron
 Connect Pico and DAC ground together and connect the I2S data, BCLK and LRCLK pins listed above. Power the DAC according to its board specifications.
 
 ## Validation status
-On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, and playback restart have been confirmed. Sustained streaming and other hosts remain untested. The Rust firmware halts on errors such as buffer overruns, so test it on your setup before relying on it.
+On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, playback restart, and audible response to independent left/right slider adjustments have been confirmed. The left/right volume sliders appeared after clearing the driver cache and restarting Windows. Sustained streaming and other hosts remain untested. The Rust firmware halts on errors such as buffer overruns, so test it on your setup before relying on it.
 
 ## How to Build
 ### Experimental Rust firmware
@@ -58,7 +58,7 @@ Connect the Pico 2 in BOOTSEL mode and copy the UF2 to its drive. This replaces 
    ```
 
 ## Project Structure
-`src/main.rs`, `src/usb.rs`, `src/audio.rs` and `src/stream.rs`: Rust firmware entry point, USB audio, I2S and buffering.
+`src/main.rs`, `src/usb.rs`, `src/audio.rs`, `src/stream.rs` and `src/volume.rs`: Rust firmware entry point, USB audio, I2S, buffering and volume.
 
 `Cargo.toml`, `.cargo/config.toml` and `memory.x`: Rust dependencies and build configuration.
 
