@@ -38,10 +38,11 @@ rustup target add thumbv8m.main-none-eabihf
 cargo build --release
 ```
 
-生成された ELF を `picotool` で UF2 に変換します。以下は `picotool` にパスが通っている場合の PowerShell コマンドです。
+生成された ELF を `picotool` で UF2 に変換し、`target\release\pico2-usb-audio.uf2` に保存します。以下は `picotool` にパスが通っている場合の PowerShell コマンドです。
 
 ```powershell
-picotool uf2 convert target\thumbv8m.main-none-eabihf\release\pico2-usb-audio -t elf target\thumbv8m.main-none-eabihf\release\pico2-usb-audio.uf2
+New-Item -ItemType Directory -Force target\release | Out-Null
+picotool uf2 convert target\thumbv8m.main-none-eabihf\release\pico2-usb-audio -t elf target\release\pico2-usb-audio.uf2
 ```
 
 Pico 2 を BOOTSEL モードで接続し、生成された `pico2-usb-audio.uf2` を表示されたドライブにコピーすると書き込めます。書き込みにより Pico 上の既存ファームウェアは置き換わります。

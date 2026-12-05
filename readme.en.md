@@ -32,10 +32,11 @@ rustup target add thumbv8m.main-none-eabihf
 cargo build --release
 ```
 
-Convert the ELF to UF2 with `picotool` on the PATH (PowerShell):
+Convert the ELF to `target\release\pico2-usb-audio.uf2` with `picotool` on the PATH (PowerShell):
 
 ```powershell
-picotool uf2 convert target\thumbv8m.main-none-eabihf\release\pico2-usb-audio -t elf target\thumbv8m.main-none-eabihf\release\pico2-usb-audio.uf2
+New-Item -ItemType Directory -Force target\release | Out-Null
+picotool uf2 convert target\thumbv8m.main-none-eabihf\release\pico2-usb-audio -t elf target\release\pico2-usb-audio.uf2
 ```
 
 Connect the Pico 2 in BOOTSEL mode and copy the UF2 to its drive. This replaces the existing firmware.
