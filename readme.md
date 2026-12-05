@@ -94,7 +94,7 @@ Pico 2 を BOOTSEL モードで接続し、生成された `pico2-usb-audio.uf2`
 
 BSD-3-Clause および MIT（フィードバック制御）
 
-元の C 版に含まれていた LUFA のライセンス表記は `lufa\LICENSE.TXT` に保持しています。
+旧版の LUFA ライセンス表記は、履歴参照用に `LICENSE-LUFA` に保持しています。現在のファームウェアは LUFA のソースコードを直接使用していません。
 ローカルで修正した依存ライブラリ Embassy USB 0.5.1 は MIT OR Apache-2.0 で提供され、ライセンス本文は `vendor\embassy-usb\` にあります。
 フィードバック制御は Toshimiyu の Pico2_UAC12_USBDDC（MIT）を参考にしています。ライセンス本文は `LICENSE-MIT-feedback` にあります。
 

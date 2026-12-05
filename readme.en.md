@@ -80,7 +80,7 @@ Connect the Pico 2 in BOOTSEL mode and copy the UF2 to its drive. This replaces 
 ## License
 BSD-3-Clause and MIT (feedback control)
 
-The LUFA license notice from the original C version is retained in `lufa/LICENSE.TXT`.
+Legacy LUFA license text is retained in `LICENSE-LUFA` for historical reference. The current firmware does not directly use LUFA source code.
 The locally patched Embassy USB 0.5.1 dependency is distributed under MIT OR Apache-2.0; its license texts are in `vendor/embassy-usb/`.
 Feedback control is adapted from Toshimiyu's Pico2_UAC12_USBDDC (MIT); see `LICENSE-MIT-feedback`.
 
