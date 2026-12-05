@@ -1,73 +1,83 @@
-# Pico 2 USB Sound Card Playground (Standalone)
+# Pico 2 USB Sound Card Playground（スタンドアロン版）
 
-[日本語](readme.ja.md)
+[English](readme.en.md)
 
-This repository contains the original "USB Sound Card" example, extracted from the Raspberry Pi Pico Playground and modified to be a **standalone** project. It is specifically configured and tested for the **RP2350** (Raspberry Pi Pico 2).
+Raspberry Pi Pico 2 を USB-DAC として使用するプロジェクトです。Raspberry Pi Pico Playground の「USB Sound Card」サンプルを基にした C 版と、実験段階の Rust 版が含まれています。
 
-## Overview
-This project demonstrates how to turn a Raspberry Pi Pico 2 into a USB-DAC. It uses the native Pico SDK audio and USB libraries to receive audio data from a host PC and output it via I2S.
+## 概要
 
-- **Core:** RP2350 (Cortex-M33)
-- **Audio Format:** 16-bit PCM Stereo @ 44.1kHz / 48kHz
-- **Output:** I2S (Data: GPIO 9, BCLK: GPIO 10, LRCLK: GPIO 11)
-- **USB Stack:** Pico SDK Native `pico_usb_device`
+ホスト PC から USB で受信した音声を、外付け DAC に I2S で出力します。
 
-## Hardware Requirements
-- **Raspberry Pi Pico 2** (RP2350)
-- An I2S DAC (e.g., PCM5102 or similar)
-- USB Cable
+- **マイコン:** RP2350（Cortex-M33）
+- **音声形式:** 16 ビット PCM、ステレオ、44.1 kHz / 48 kHz
+- **I2S 出力:** データ GPIO 9、BCLK GPIO 10、LRCLK GPIO 11
+- **C 版 USB スタック:** Pico SDK の `pico_usb_device`
+- **Rust 版 USB スタック:** Embassy USB
 
-## How to Build
-### Experimental Rust firmware
+Rust 版は USB Audio Class 1.0 の再生デバイスとして動作し、等時転送とフィードバック、音量・ミュート、サンプルレート切替を実装しています。I2S 出力には PIO と DMA を使用します。32 ビットのハイレゾ音声には対応していません。
 
-The Rust firmware is experimental. On a Pico 2, Windows recognized the USB
-audio device and playback was confirmed at 44.1 kHz and 48 kHz, along with
-Windows volume, mute and playback restart. Sustained streaming and behavior on
-other hosts have not yet been verified. The existing C firmware remains
-available during validation.
+## 必要なハードウェア
 
-Install Rust, add the target, and build:
+- Raspberry Pi Pico 2（RP2350）
+- I2S DAC（PCM5102 など）
+- USB ケーブル
 
-```bash
+Pico と DAC の GND を共通にし、I2S のデータ、BCLK、LRCLK を上記の GPIO に接続してください。DAC の電源は使用する基板の仕様に従ってください。
+
+## 動作確認状況
+
+Pico 2 と Windows の組み合わせで、USB オーディオデバイスとしての認識、Windows の既定形式を 44.1 kHz / 48 kHz に設定した再生、Windows の音量・ミュート操作、再生の停止と再開を確認しています。
+
+長時間再生や他のホストでの動作は未検証です。Rust 版はバッファーオーバーランなどのエラー時に停止する実装のため、実用する前にお使いの環境で確認してください。
+
+## ビルド方法
+
+### 実験段階の Rust ファームウェア
+
+Rust と Cargo をインストールし、リポジトリのルートでターゲットを追加してビルドします。Windows では Rust のホスト向けビルドツールチェーンも必要です。
+
+```powershell
 rustup target add thumbv8m.main-none-eabihf
 cargo build --release
 ```
 
-Convert the ELF to UF2 with `picotool` (PowerShell):
+生成された ELF を `picotool` で UF2 に変換します。以下は `picotool` にパスが通っている場合の PowerShell コマンドです。
 
 ```powershell
 picotool uf2 convert target\thumbv8m.main-none-eabihf\release\pico2-usb-audio -t elf target\thumbv8m.main-none-eabihf\release\pico2-usb-audio.uf2
 ```
 
-The Rust firmware uses GPIO 9 for data, GPIO 10 for BCLK, and GPIO 11 for
-LRCLK. Test long playback on your setup before relying on it.
+Pico 2 を BOOTSEL モードで接続し、生成された `pico2-usb-audio.uf2` を表示されたドライブにコピーすると書き込めます。書き込みにより Pico 上の既存ファームウェアは置き換わります。
 
-### Existing C firmware
+### 既存の C ファームウェア
 
-1. Make sure you have the **Pico SDK (version 2.0.0 or higher)** installed and the `PICO_SDK_PATH` environment variable set.
-2. Create a build directory:
-   ```bash
+1. Pico SDK と C/C++ ビルドツールをインストールし、環境変数 `PICO_SDK_PATH` を設定します。Pico SDK 2.3.1 を使用したビルドを確認しています。
+2. ビルドディレクトリを作成して移動します。
+   ```powershell
    mkdir build
    cd build
-
-3. Initialize CMake for the RP2350:
-   Bash
+   ```
+3. RP2350 向けに CMake を設定してビルドします。
+   ```powershell
    cmake -DPICO_BOARD=pico2 ..
-   Build the project:
+   cmake --build .
+   ```
 
-4. Bash
-   make
+## プロジェクト構成
 
-## Project Structure
-usb_sound_card.c: The main entry point and hardware initialization.
+- `src\main.rs`: Rust 版のエントリーポイントと初期化
+- `src\usb.rs`: Rust 版の USB Audio Class 処理
+- `src\audio.rs`、`src\stream.rs`: Rust 版の I2S 出力と音声バッファー
+- `Cargo.toml`、`.cargo\config.toml`、`memory.x`: Rust 版の依存関係とビルド設定
+- `usb_sound_card.c`: C 版のエントリーポイントとハードウェア初期化
+- `usb_audio.c` / `usb_audio.h`: C 版の USB Audio Class（UAC）処理
+- `usb_descriptors.c` / `usb_descriptors.h`: C 版の USB デバイス・設定ディスクリプター
+- `CMakeLists.txt`、`lib\`: C 版のビルド設定とライブラリ
 
-usb_audio.c / .h: Decoupled USB Audio Class (UAC) handling logic.
+## ライセンス
 
-usb_descriptors.c / .h: USB device and configuration descriptors.
+BSD-3-Clause（Raspberry Pi Pico SDK のサンプルと同じ）
 
-## Notes
-* This is a "Playground" example. It serves as a stable 16-bit baseline before moving towards more advanced implementations (like 32-bit high-res support or alternative USB stacks).
-* Modified 2026 by Simon BEIMEL (with assistance from Gemini, Google AI)
-
-## License
-BSD-3-Clause (consistent with Raspberry Pi Pico SDK examples)
+コード改変:
+- Simon BEIMEL（2026 年、Gemini の支援を受けて変更）
+- Toshimiyu（2026/12/05、Copilot の支援を受けて Rust 化）
