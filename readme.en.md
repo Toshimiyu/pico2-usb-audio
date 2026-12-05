@@ -11,7 +11,7 @@ This experimental Rust firmware turns a Raspberry Pi Pico 2 into a USB-DAC, outp
 - **Audio format:** 16-bit stereo PCM, switchable between 44.1 kHz and 48 kHz
 - **Synchronization:** asynchronous isochronous transfers with playback-rate feedback
 - **Volume:** master mute and independent left/right volume controls
-- **I2S output:** PIO and DMA; data GPIO 9, BCLK GPIO 10, LRCLK GPIO 11
+- **I2S output:** PIO and DMA; pin assignment configured for PICOAUDIOPACK: data GPIO 9, BCLK GPIO 10, LRCLK GPIO 11
 
 The host OS determines the volume controls shown and how overall volume is handled. 32-bit high-resolution audio is not supported.
 

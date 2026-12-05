@@ -12,7 +12,7 @@ Raspberry Pi Pico 2 を USB-DAC として使用する、実験段階の Rust フ
 - **音声形式:** 16 ビット PCM、ステレオ、44.1 kHz / 48 kHz（切替対応）
 - **同期:** 非同期等時転送とフィードバックによる再生レートの同期
 - **音量:** マスターミュートと左右独立の音量調整
-- **I2S 出力:** PIO と DMA を使用。データ GPIO 9、BCLK GPIO 10、LRCLK GPIO 11
+- **I2S 出力:** PIO と DMA を使用。PICOAUDIOPACK 用のピン設定：データ GPIO 9、BCLK GPIO 10、LRCLK GPIO 11
 
 音量の操作画面や全体音量の扱いはホスト OS に依存します。32 ビットのハイレゾ音声には対応していません。
 
