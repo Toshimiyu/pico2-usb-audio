@@ -10,17 +10,31 @@ This experimental Rust firmware turns a Raspberry Pi Pico 2 into a USB-DAC, outp
 - **USB audio:** USB Audio Class 1.0 playback device using Embassy USB
 - **Audio format:** 16-bit stereo PCM, switchable between 44.1 kHz and 48 kHz
 - **Synchronization:** asynchronous isochronous transfers with playback-rate feedback
-- **Volume:** master mute and independent left/right volume controls
+- **Volume:** master and independent left/right mute, plus independent left/right volume controls
 - **I2S output:** PIO and DMA; pin assignment configured for PICOAUDIOPACK: data GPIO 9, BCLK GPIO 10, LRCLK GPIO 11
 
-The host OS determines the volume controls shown and how overall volume is handled. 32-bit high-resolution audio is not supported.
+Master mute silences both channels without changing their individual mute settings. The host OS determines which mute and volume controls are shown and how overall volume is handled. 32-bit high-resolution audio is not supported.
 
 ## Purpose and differences from the original C version
 This project rewrites the Raspberry Pi Pico Playground "USB Sound Card" example using Rust and Embassy USB to evaluate its stability on the RP2350. It aims for compatibility with standard USB audio drivers; see the validation status below for what has been tested on Pico 2 and Windows.
 
 The firmware replaces the original C version's Pico SDK USB stack with Embassy USB and provides independent left/right volume controls instead of master volume. The original C version is no longer included in this repository.
 
-The Rust code in this repository contains no explicit uses of `unsafe`. Dependencies do use `unsafe` internally.
+The project's own Rust firmware code contains no explicit uses of `unsafe`. Dependencies do use `unsafe` internally.
+
+## USB descriptor validation
+The device descriptor dump supplied before adding individual channel mute was checked against the [USB Audio Class 1.0 specification](https://www.usb.org/sites/default/files/audio10.pdf) and [audio data formats specification](https://www.usb.org/sites/default/files/frmts10.pdf), including stereo topology, volume and mute, sample rates, and the asynchronous data and feedback endpoints. Feedback values are updated no more frequently than the descriptor's `bRefresh` period of 4 ms; their timing relative to USB frames has not been verified on hardware.
+
+A local Embassy USB patch rejects Device Qualifier requests for the full-speed-only Pico 2, which had incorrectly answered them as a USB 2.0 device. A descriptor dump from the updated device shows that the Device Qualifier could not be retrieved and identifies the device as full-speed only. USB certification testing has not been performed.
+
+The AS descriptor currently reports `bDelay` as 1 ms, but the implementation's buffer level varies and does not guarantee the fixed delay and sample-accurate synchronization required by the specification. Full UAC1 compliance has not been established.
+
+## Feedback control
+The stereo audio ring holds 4096 frames; the playback start threshold and feedback target are both 2048 frames (50%). Startup requires approximately 46 ms at 44.1 kHz or 43 ms at 48 kHz of buffered audio. Short sounds may end before the buffer reaches the start threshold.
+
+The level filter is initialized from the actual buffer level after preparing the first playback DMA block. Rate-proportional proportional gain and conditional integration control the buffer level. During stable playback, a clock offset is estimated from a 30-second window following a 5-second warmup and used to seed the integrator on subsequent streams and rate changes. Unreliable measurements are rejected; estimates are invalidated on USB reset or disconnect and expire after one hour stopped. Suspension discards the partial measurement window.
+
+This controller is adapted from Pico2_UAC12_USBDDC, but does not include that implementation's host-versus-feedback rate correction because this firmware does not measure host reception rate. The updated controller has been tested on hardware, but long-term stability remains unverified.
 
 ## Hardware Requirements
 - **Raspberry Pi Pico 2** (RP2350)
@@ -30,7 +44,11 @@ The Rust code in this repository contains no explicit uses of `unsafe`. Dependen
 Connect Pico and DAC ground together and connect the I2S data, BCLK and LRCLK pins listed above. Power the DAC according to its board specifications.
 
 ## Validation status
-On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, playback restart, and audible response to independent left/right slider adjustments have been confirmed. The left/right volume sliders appeared after clearing the driver cache and restarting Windows. These checks were performed before the receive-error and volume-processing changes. The updated firmware, sustained streaming, and other hosts remain untested on hardware. Unexpected panics still halt the firmware, so test it on your setup before relying on it.
+On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, playback restart, and audible response to independent left/right slider adjustments have been confirmed. The left/right volume sliders appeared after clearing the driver cache and restarting Windows. These checks were performed before the receive-error and volume-processing changes.
+
+The firmware with the updated feedback controller has been tested on hardware; sample-rate switching produced no audible clicks or dropouts. Sustained streaming and other hosts remain unverified. Unexpected panics still halt the firmware, so test it on your setup before relying on it.
+
+The descriptors, host OS controls and actual mute behavior have not been verified on hardware since individual channel mute was added.
 
 ## Receive error diagnostics
 Packets with invalid lengths or insufficient space in the audio buffer are dropped whole and reception continues. On a USB receive buffer overflow, the firmware does not halt; it waits for USB reconfiguration before retrying reception. Stopping and restarting playback or reconnecting USB may be necessary.
@@ -55,14 +73,16 @@ picotool uf2 convert target\thumbv8m.main-none-eabihf\release\pico2-usb-audio -t
 Connect the Pico 2 in BOOTSEL mode and copy the UF2 to its drive. This replaces the existing firmware.
 
 ## Project Structure
-`src/main.rs`, `src/usb.rs`, `src/audio.rs`, `src/stream.rs` and `src/volume.rs`: Rust firmware entry point, USB audio, I2S, buffering and volume.
+`src/main.rs`, `src/usb.rs`, `src/audio.rs`, `src/stream.rs`, `src/feedback.rs`, `src/mute.rs` and `src/volume.rs`: Rust firmware entry point, USB audio, I2S, buffering, feedback, mute and volume.
 
 `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `build.rs` and `memory.x`: dependencies and build configuration.
 
 ## License
-BSD-3-Clause (consistent with Raspberry Pi Pico SDK examples)
+BSD-3-Clause and MIT (feedback control)
 
 The LUFA license notice from the original C version is retained in `lufa/LICENSE.TXT`.
+The locally patched Embassy USB 0.5.1 dependency is distributed under MIT OR Apache-2.0; its license texts are in `vendor/embassy-usb/`.
+Feedback control is adapted from Toshimiyu's Pico2_UAC12_USBDDC (MIT); see `LICENSE-MIT-feedback`.
 
 Code modifications:
 - Toshimiyu (Rust port with Copilot assistance on 2026-12-05)

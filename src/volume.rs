@@ -40,9 +40,12 @@ impl Volumes {
         else {
             return false;
         };
-        if !(MIN..=0).contains(&volume) {
-            return false;
-        }
+        let volume = if volume == i16::MIN {
+            volume
+        } else {
+            let bounded = i32::from(volume).clamp(i32::from(MIN), 0);
+            ((bounded + 128).div_euclid(256) * 256) as i16
+        };
         level.store(volume, Ordering::Relaxed);
         true
     }
@@ -55,7 +58,11 @@ impl Volumes {
 }
 
 fn gain(level: i16) -> i32 {
-    GAIN[((i32::from(level) - i32::from(MIN)) / 256) as usize] as i32
+    if level == i16::MIN {
+        0
+    } else {
+        GAIN[((i32::from(level) - i32::from(MIN)) / 256) as usize] as i32
+    }
 }
 
 #[cfg(test)]
@@ -78,16 +85,30 @@ mod tests {
     }
 
     #[test]
-    fn invalid_channels_and_levels_are_rejected() {
+    fn invalid_channels_are_rejected() {
         let levels = Volumes::new();
         assert_eq!(levels.get(0), None);
         assert_eq!(levels.get(3), None);
         assert!(!levels.set(0, 0));
         assert!(!levels.set(3, 0));
-        assert!(!levels.set(1, MIN - 1));
-        assert!(!levels.set(2, 1));
         assert_eq!(levels.gains(), [0x8000, 0x8000]);
         assert!(levels.set(1, MIN));
         assert!(levels.set(2, 0));
+    }
+
+    #[test]
+    fn volume_values_are_rounded_and_silence_is_supported() {
+        let levels = Volumes::new();
+        assert!(levels.set(1, -6 * 256 - 127));
+        assert_eq!(levels.get(1), Some(-6 * 256));
+        assert!(levels.set(1, -6 * 256 - 129));
+        assert_eq!(levels.get(1), Some(-7 * 256));
+        assert!(levels.set(1, i16::MIN + 1));
+        assert_eq!(levels.get(1), Some(MIN));
+        assert!(levels.set(1, 1000));
+        assert_eq!(levels.get(1), Some(0));
+        assert!(levels.set(1, i16::MIN));
+        assert_eq!(levels.get(1), Some(i16::MIN));
+        assert_eq!(levels.gains(), [0, 0x8000]);
     }
 }

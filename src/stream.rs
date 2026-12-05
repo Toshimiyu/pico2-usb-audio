@@ -1,7 +1,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-const CAPACITY: usize = 1024;
-const START_LEVEL: usize = 192;
+const CAPACITY: usize = 4096;
+pub const START_LEVEL: usize = CAPACITY / 2;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PacketError {
@@ -14,6 +14,7 @@ pub struct Buffer {
     head: usize,
     len: usize,
     playing: bool,
+    generation: u32,
 }
 
 impl Buffer {
@@ -23,6 +24,7 @@ impl Buffer {
             head: 0,
             len: 0,
             playing: false,
+            generation: 0,
         }
     }
 
@@ -34,6 +36,19 @@ impl Buffer {
 
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    pub fn reset_stream(&mut self) {
+        self.clear();
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn push_packet(&mut self, bytes: &[u8]) -> Result<(), PacketError> {
@@ -72,7 +87,15 @@ impl Buffer {
 
 pub fn update_sample_rate(current: &AtomicU32, rate: u32, buffer: &mut Buffer) {
     if current.swap(rate, Ordering::Relaxed) != rate {
-        buffer.clear();
+        buffer.reset_stream();
+    }
+}
+
+pub fn nearest_sample_rate(rate: u32) -> Option<u32> {
+    match rate {
+        0..=46_050 => Some(44_100),
+        46_051..=0x7f_ffff => Some(48_000),
+        _ => None,
     }
 }
 
@@ -105,11 +128,6 @@ pub fn divider(sys_hz: u32, rate: u32) -> u32 {
     ((u64::from(sys_hz) * 256) / (u64::from(rate) * 64)) as u32
 }
 
-pub fn feedback(sys_hz: u32, div: u32, level: i32) -> u32 {
-    let nominal = (u64::from(sys_hz) * 256 * 16384 / (64 * u64::from(div) * 1000)) as i32;
-    (nominal + (START_LEVEL as i32 - level) * 8).clamp(nominal - 1638, nominal + 1638) as u32
-}
-
 pub fn scale_frame(frame: u32, gains: [i32; 2]) -> u32 {
     let left = (frame >> 16) as u16 as i16 as i32;
     let right = frame as u16 as i16 as i32;
@@ -131,15 +149,20 @@ mod tests {
     }
 
     #[test]
-    fn divider_and_feedback_track_both_sample_rates() {
+    fn divider_tracks_both_sample_rates() {
         for rate in [44_100, 48_000] {
             let div = divider(150_000_000, rate);
-            let nominal = feedback(150_000_000, div, START_LEVEL as i32);
+            let nominal =
+                (u64::from(150_000_000u32) * 256 * 16384 / (64 * u64::from(div) * 1000)) as u32;
             let expected = rate * 16384 / 1000;
             assert!(nominal.abs_diff(expected) < 200);
-            assert!(feedback(150_000_000, div, 0) > nominal);
-            assert!(feedback(150_000_000, div, 400) < nominal);
         }
+    }
+
+    #[test]
+    fn buffer_capacity_and_start_level_are_4096_and_2048_frames() {
+        assert_eq!(CAPACITY, 4096);
+        assert_eq!(START_LEVEL, 2048);
     }
 
     #[test]
@@ -236,12 +259,25 @@ mod tests {
         buffer.fill(&mut out);
         update_sample_rate(&rate, 48_000, &mut buffer);
         assert_eq!(buffer.len(), START_LEVEL - 1);
+        assert_eq!(buffer.generation(), 0);
         buffer.fill(&mut out);
         assert_eq!(out[0], 0x4000_c000);
         update_sample_rate(&rate, 44_100, &mut buffer);
         assert_eq!(rate.load(Ordering::Relaxed), 44_100);
         assert_eq!(buffer.len(), 0);
+        assert_eq!(buffer.generation(), 1);
         buffer.fill(&mut out);
         assert_eq!(out[0], 0);
+    }
+
+    #[test]
+    fn unsupported_sample_rates_are_rounded_to_the_nearest_supported_rate() {
+        assert_eq!(nearest_sample_rate(0), Some(44_100));
+        assert_eq!(nearest_sample_rate(44_100), Some(44_100));
+        assert_eq!(nearest_sample_rate(46_050), Some(44_100));
+        assert_eq!(nearest_sample_rate(46_051), Some(48_000));
+        assert_eq!(nearest_sample_rate(48_000), Some(48_000));
+        assert_eq!(nearest_sample_rate(0x7f_ffff), Some(48_000));
+        assert_eq!(nearest_sample_rate(0x80_0000), None);
     }
 }

@@ -1,8 +1,12 @@
-use core::sync::atomic::Ordering;
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use critical_section::Mutex;
+use embassy_futures::select::{Either, select};
 use embassy_rp::peripherals::USB;
 use embassy_rp::usb::{Driver, Endpoint, In, Out};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
+use embassy_time::Instant;
 use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestType};
 use embassy_usb::descriptor::{SynchronizationType, UsageType};
 use embassy_usb::driver::{
@@ -11,21 +15,22 @@ use embassy_usb::driver::{
 use embassy_usb::types::InterfaceNumber;
 use embassy_usb::{Builder, Handler};
 
-use crate::{ACTIVE, AUDIO, MUTED, SAMPLE_RATE, audio, stream, volume};
+use crate::{ACTIVE, AUDIO, SAMPLE_RATE, audio, feedback, mute, stream, volume};
 
 const OUT_ADDRESS: u8 = 0x01;
 const FEEDBACK_ADDRESS: u8 = 0x82;
 const MAX_PACKET: usize = 196;
 static VOLUME: volume::Volumes = volume::Volumes::new();
+static MUTES: mute::Mutes = mute::Mutes::new();
+static RESET_GENERATION: AtomicU32 = AtomicU32::new(0);
+static SUSPEND_EVENT: Mutex<RefCell<(u32, u64)>> = Mutex::new(RefCell::new((0, 0)));
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static RECEIVE_STATS: stream::ReceiveStats = stream::ReceiveStats::new();
 static RECEIVE_RECONFIGURED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static FEEDBACK_RECONFIGURED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 pub fn gains() -> [i32; 2] {
-    if MUTED.load(Ordering::Relaxed) {
-        [0, 0]
-    } else {
-        VOLUME.gains()
-    }
+    MUTES.apply(VOLUME.gains())
 }
 
 pub struct AudioControl;
@@ -40,10 +45,33 @@ fn target(req: &Request) -> bool {
 }
 
 impl Handler for AudioControl {
+    fn enabled(&mut self, enabled: bool) {
+        if !enabled {
+            self.reset();
+        }
+    }
+
     fn reset(&mut self) {
-        ACTIVE.store(false, Ordering::Relaxed);
-        critical_section::with(|cs| AUDIO.borrow(cs).borrow_mut().clear());
+        critical_section::with(|cs| {
+            ACTIVE.store(false, Ordering::Relaxed);
+            SUSPENDED.store(false, Ordering::Relaxed);
+            AUDIO.borrow(cs).borrow_mut().reset_stream();
+            RESET_GENERATION.fetch_add(1, Ordering::Relaxed);
+        });
         RECEIVE_RECONFIGURED.signal(());
+        FEEDBACK_RECONFIGURED.signal(());
+    }
+
+    fn suspended(&mut self, suspended: bool) {
+        if suspended {
+            let now = Instant::now().as_micros();
+            critical_section::with(|cs| {
+                let mut event = SUSPEND_EVENT.borrow(cs).borrow_mut();
+                *event = (event.0.wrapping_add(1), now);
+            });
+        }
+        SUSPENDED.store(suspended, Ordering::Relaxed);
+        FEEDBACK_RECONFIGURED.signal(());
     }
 
     fn configured(&mut self, configured: bool) {
@@ -56,9 +84,12 @@ impl Handler for AudioControl {
 
     fn set_alternate_setting(&mut self, iface: InterfaceNumber, alternate: u8) {
         if iface == InterfaceNumber(1) {
-            ACTIVE.store(alternate == 1, Ordering::Relaxed);
-            critical_section::with(|cs| AUDIO.borrow(cs).borrow_mut().clear());
+            critical_section::with(|cs| {
+                ACTIVE.store(alternate == 1, Ordering::Relaxed);
+                AUDIO.borrow(cs).borrow_mut().reset_stream();
+            });
             RECEIVE_RECONFIGURED.signal(());
+            FEEDBACK_RECONFIGURED.signal(());
         }
     }
 
@@ -68,26 +99,30 @@ impl Handler for AudioControl {
         }
         let channel = req.value as u8;
         let accepted = match (req.recipient, req.request, req.value >> 8, channel, data) {
-            (Recipient::Interface, 0x01, 1, 0, [value]) if *value <= 1 => {
-                MUTED.store(*value != 0, Ordering::Relaxed);
-                true
+            (Recipient::Interface, 0x01, 1, channel, [value]) if *value <= 1 => {
+                MUTES.set(channel, *value != 0)
             }
             (Recipient::Interface, 0x01, 2, channel, [lo, hi]) => {
                 VOLUME.set(channel, i16::from_le_bytes([*lo, *hi]))
             }
             (Recipient::Endpoint, 0x01, 1, 0, [lo, mid, hi]) => {
                 let rate = u32::from(*lo) | (u32::from(*mid) << 8) | (u32::from(*hi) << 16);
-                if rate != 44_100 && rate != 48_000 {
-                    false
-                } else {
-                    critical_section::with(|cs| {
+                if let Some(rate) = stream::nearest_sample_rate(rate) {
+                    let changed = critical_section::with(|cs| {
+                        let changed = SAMPLE_RATE.load(Ordering::Relaxed) != rate;
                         stream::update_sample_rate(
                             &SAMPLE_RATE,
                             rate,
                             &mut AUDIO.borrow(cs).borrow_mut(),
                         );
+                        changed
                     });
+                    if changed {
+                        FEEDBACK_RECONFIGURED.signal(());
+                    }
                     true
+                } else {
+                    false
                 }
             }
             _ => false,
@@ -105,7 +140,12 @@ impl Handler for AudioControl {
         }
         let channel = req.value as u8;
         let (value, len) = match (req.recipient, req.request, req.value >> 8, channel) {
-            (Recipient::Interface, 0x81, 1, 0) => (u32::from(MUTED.load(Ordering::Relaxed)), 1),
+            (Recipient::Interface, 0x81, 1, channel) => {
+                let Some(muted) = MUTES.get(channel) else {
+                    return Some(InResponse::Rejected);
+                };
+                (u32::from(muted), 1)
+            }
             (Recipient::Interface, 0x81, 2, channel) => {
                 let Some(value) = VOLUME.get(channel) else {
                     return Some(InResponse::Rejected);
@@ -135,7 +175,7 @@ pub fn add_audio<'d>(
         let mut alt = interface.alt_setting(1, 1, 0, None);
         alt.descriptor(0x24, &[1, 0x00, 0x01, 40, 0, 1, 1]);
         alt.descriptor(0x24, &[2, 1, 0x01, 0x01, 0, 2, 3, 0, 0, 0]);
-        alt.descriptor(0x24, &[6, 2, 1, 1, 1, 2, 2, 0]);
+        alt.descriptor(0x24, &[6, 2, 1, 1, 1, 3, 3, 0]);
         alt.descriptor(0x24, &[3, 3, 0x01, 0x03, 0, 2, 0]);
     }
     let mut interface = function.interface();
@@ -206,17 +246,56 @@ pub async fn receive(mut out: Endpoint<'_, USB, Out>) {
 }
 
 pub async fn feedback(mut ep: Endpoint<'_, USB, In>) {
+    let mut controller = feedback::Feedback::new(stream::START_LEVEL);
     loop {
         ep.wait_enabled().await;
         loop {
-            let rate = SAMPLE_RATE.load(Ordering::Relaxed);
-            let div = audio::divider(rate);
-            let level = critical_section::with(|cs| AUDIO.borrow(cs).borrow().len()) as i32;
-            let feedback = crate::stream::feedback(embassy_rp::clocks::clk_sys_freq(), div, level);
-            match ep.write(&feedback.to_le_bytes()[..3]).await {
-                Ok(()) => {}
-                Err(EndpointError::Disabled) => break,
-                Err(EndpointError::BufferOverflow) => panic!("invalid feedback packet size"),
+            if !ACTIVE.load(Ordering::Relaxed) {
+                controller.stop(Instant::now().as_micros());
+                FEEDBACK_RECONFIGURED.wait().await;
+                break;
+            }
+            if SUSPENDED.load(Ordering::Relaxed) {
+                controller.stop(Instant::now().as_micros());
+                FEEDBACK_RECONFIGURED.wait().await;
+                continue;
+            }
+            let (rate, level, playing, generation, reset_generation, suspend) =
+                critical_section::with(|cs| {
+                    let buffer = AUDIO.borrow(cs).borrow();
+                    (
+                        SAMPLE_RATE.load(Ordering::Relaxed),
+                        buffer.len(),
+                        ACTIVE.load(Ordering::Relaxed) && buffer.playing(),
+                        buffer.generation(),
+                        RESET_GENERATION.load(Ordering::Relaxed),
+                        *SUSPEND_EVENT.borrow(cs).borrow(),
+                    )
+                });
+            let sample = feedback::Sample {
+                now_us: Instant::now().as_micros(),
+                rate,
+                sys_hz: embassy_rp::clocks::clk_sys_freq(),
+                divider: audio::divider(rate),
+                level,
+                playing,
+                generation,
+                reset_generation,
+                suspend_generation: suspend.0,
+                suspended_at_us: suspend.1,
+            };
+            let value = controller.update(sample);
+            let bytes = value.to_le_bytes();
+            // The RP driver's pending IN write does not report endpoint disable.
+            match select(ep.write(&bytes[..3]), FEEDBACK_RECONFIGURED.wait()).await {
+                Either::First(Ok(())) | Either::Second(()) => {}
+                Either::First(Err(EndpointError::Disabled)) => {
+                    controller.stop(Instant::now().as_micros());
+                    break;
+                }
+                Either::First(Err(EndpointError::BufferOverflow)) => {
+                    panic!("invalid feedback packet size")
+                }
             }
         }
     }

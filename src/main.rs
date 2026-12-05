@@ -2,6 +2,8 @@
 #![no_main]
 
 mod audio;
+mod feedback;
+mod mute;
 mod stream;
 mod usb;
 mod volume;
@@ -23,7 +25,6 @@ bind_interrupts!(struct Irqs {
 });
 
 static SAMPLE_RATE: AtomicU32 = AtomicU32::new(44_100);
-static MUTED: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AUDIO: Mutex<RefCell<stream::Buffer>> = Mutex::new(RefCell::new(stream::Buffer::new()));
 
@@ -42,10 +43,11 @@ async fn main(_spawner: Spawner) {
     config.device_protocol = 0;
     config.device_release = 0x0200;
     config.bcd_usb = embassy_usb::UsbVersion::Two;
+    config.full_speed_only = true;
     config.composite_with_iads = false;
-    config.manufacturer = Some("Raspberry Pi");
-    config.product = Some("Pico Examples Sound Card");
-    config.serial_number = Some("0123456789AB");
+    config.manufacturer = Some("Toshimiyu");
+    config.product = Some("pico2-usb-audio");
+    config.serial_number = Some("202612051517");
     let mut builder = embassy_usb::Builder::new(
         driver,
         config,
