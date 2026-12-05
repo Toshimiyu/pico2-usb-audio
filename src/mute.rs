@@ -1,5 +1,15 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
+const STARTUP_MUTE_US: u64 = 7_000_000;
+
+pub fn apply_startup_mute(gains: [i32; 2], elapsed_us: u64) -> [i32; 2] {
+    if elapsed_us < STARTUP_MUTE_US {
+        [0, 0]
+    } else {
+        gains
+    }
+}
+
 pub struct Mutes {
     channels: [AtomicBool; 3],
 }
@@ -45,6 +55,34 @@ impl Mutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_mute_expires_after_seven_seconds_without_changing_host_mutes() {
+        let mutes = Mutes::new();
+        assert!(mutes.set(1, true));
+        assert_eq!(apply_startup_mute(mutes.apply([1000, 2000]), 0), [0, 0]);
+        assert_eq!(
+            apply_startup_mute(mutes.apply([1000, 2000]), 6_999_999),
+            [0, 0]
+        );
+        assert_eq!(
+            apply_startup_mute(mutes.apply([1000, 2000]), 7_000_000),
+            [0, 2000]
+        );
+        assert_eq!(mutes.get(0), Some(false));
+        assert_eq!(mutes.get(1), Some(true));
+        assert_eq!(mutes.get(2), Some(false));
+        assert!(mutes.set(1, false));
+        assert_eq!(
+            apply_startup_mute(mutes.apply([1000, 2000]), 7_000_000),
+            [1000, 2000]
+        );
+        assert!(mutes.set(0, true));
+        assert_eq!(
+            apply_startup_mute(mutes.apply([1000, 2000]), 7_000_001),
+            [0, 0]
+        );
+    }
 
     #[test]
     fn channel_mutes_are_independent_and_preserve_gains() {

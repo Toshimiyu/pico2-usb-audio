@@ -15,6 +15,8 @@ This experimental Rust firmware turns a Raspberry Pi Pico 2 into a USB-DAC, outp
 
 Master mute silences both channels without changing their individual mute settings. The host OS determines which mute and volume controls are shown and how overall volume is handled. 32-bit high-resolution audio is not supported.
 
+After power-on or Pico reset, I2S audio is muted for 7 seconds from firmware initialization. Reception and playback buffering continue during this period, and audio remaining in the buffer may be output after the mute ends. Afterwards, the host's mute and volume settings apply. USB reconnection and sample-rate changes do not restart the timer.
+
 ## Purpose and differences from the original C version
 This project rewrites the Raspberry Pi Pico Playground "USB Sound Card" example using Rust and Embassy USB to evaluate its stability on the RP2350. It aims for compatibility with standard USB audio drivers; see the validation status below for what has been tested on Pico 2 and Windows.
 
@@ -46,7 +48,7 @@ Connect Pico and DAC ground together and connect the I2S data, BCLK and LRCLK pi
 ## Validation status
 On Pico 2 and Windows, USB audio enumeration, playback with Windows set to 44.1 kHz and 48 kHz, Windows volume and mute, playback restart, and audible response to independent left/right slider adjustments have been confirmed. The left/right volume sliders appeared after clearing the driver cache and restarting Windows. These checks were performed before the receive-error and volume-processing changes.
 
-The firmware with host-rate correction has been tested on hardware; sample-rate switching produced no audible clicks or dropouts. Sustained streaming and other hosts remain unverified. Unexpected panics still halt the firmware, so test it on your setup before relying on it.
+The firmware with host-rate correction, before startup mute was added, was tested on hardware; sample-rate switching produced no audible clicks or dropouts. The firmware with startup mute was also flashed and tested on hardware without issues. Sustained streaming and other hosts remain unverified. Unexpected panics still halt the firmware, so test it on your setup before relying on it.
 
 The descriptors, host OS controls and actual mute behavior have not been verified on hardware since individual channel mute was added.
 

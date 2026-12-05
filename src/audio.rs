@@ -4,9 +4,10 @@ use core::sync::atomic::Ordering;
 use embassy_rp::peripherals::{DMA_CH0, PIN_9, PIN_10, PIN_11, PIO0};
 use embassy_rp::pio::{Config, Direction, FifoJoin, Pio, ShiftConfig, ShiftDirection};
 use embassy_rp::{Peri, clocks};
+use embassy_time::Instant;
 use fixed::types::U24F8;
 
-use crate::{ACTIVE, AUDIO, Irqs, SAMPLE_RATE, stream, usb};
+use crate::{ACTIVE, AUDIO, Irqs, SAMPLE_RATE, mute, stream, usb};
 
 pub fn divider(rate: u32) -> u32 {
     crate::stream::divider(clocks::clk_sys_freq(), rate)
@@ -18,6 +19,7 @@ pub async fn output(
     data: Peri<'static, PIN_9>,
     bclk: Peri<'static, PIN_10>,
     lrclk: Peri<'static, PIN_11>,
+    started_at: Instant,
 ) {
     let Pio {
         mut common,
@@ -72,7 +74,10 @@ pub async fn output(
                 samples.fill(0);
             }
         });
-        let gains = usb::gains();
+        let elapsed_us = Instant::now()
+            .saturating_duration_since(started_at)
+            .as_micros();
+        let gains = mute::apply_startup_mute(usb::gains(), elapsed_us);
         for sample in &mut samples {
             *sample = stream::scale_frame(*sample, gains);
         }

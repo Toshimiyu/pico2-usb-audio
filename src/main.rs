@@ -17,6 +17,7 @@ use embassy_rp::bind_interrupts;
 use embassy_rp::peripherals::{PIO0, USB};
 use embassy_rp::pio::InterruptHandler;
 use embassy_rp::usb::InterruptHandler as UsbInterruptHandler;
+use embassy_time::Instant;
 use panic_halt as _;
 
 bind_interrupts!(struct Irqs {
@@ -31,6 +32,7 @@ static AUDIO: Mutex<RefCell<stream::Buffer>> = Mutex::new(RefCell::new(stream::B
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
+    let started_at = Instant::now();
     let driver = embassy_rp::usb::Driver::new(p.USB, Irqs);
     let mut handler = usb::AudioControl;
     let mut config_descriptor = [0; 256];
@@ -63,7 +65,7 @@ async fn main(_spawner: Spawner) {
         device.run(),
         usb::receive(out),
         usb::feedback(feedback),
-        audio::output(p.PIO0, p.DMA_CH0, p.PIN_9, p.PIN_10, p.PIN_11),
+        audio::output(p.PIO0, p.DMA_CH0, p.PIN_9, p.PIN_10, p.PIN_11, started_at),
     )
     .await;
 }
