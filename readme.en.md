@@ -16,7 +16,7 @@ This experimental Rust firmware turns a Raspberry Pi Pico 2 into a USB-DAC, outp
 The host OS determines the volume controls shown and how overall volume is handled. 32-bit high-resolution audio is not supported.
 
 ## Purpose and differences from the original C version
-Based on the Raspberry Pi Pico Playground "USB Sound Card" example, this project explores implementing USB audio on the RP2350 with Rust and Embassy USB while aiming for compatibility with standard USB audio drivers. See the validation status below for what has been tested on Pico 2 and Windows.
+This project rewrites the Raspberry Pi Pico Playground "USB Sound Card" example using Rust and Embassy USB to evaluate its stability on the RP2350. It aims for compatibility with standard USB audio drivers; see the validation status below for what has been tested on Pico 2 and Windows.
 
 The firmware replaces the original C version's Pico SDK USB stack with Embassy USB and provides independent left/right volume controls instead of master volume. The original C version is no longer included in this repository.
 

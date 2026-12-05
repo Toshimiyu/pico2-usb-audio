@@ -18,7 +18,7 @@ Raspberry Pi Pico 2 を USB-DAC として使用する、実験段階の Rust フ
 
 ## 開発目的と旧 C 版との違い
 
-Raspberry Pi Pico Playground の「USB Sound Card」サンプルを基に、RP2350 上で Rust と Embassy USB を使った USB オーディオの実装を試し、標準 USB オーディオドライバーとの互換性を目指しています。Pico 2 と Windows での確認内容は下記の「動作確認状況」を参照してください。
+Raspberry Pi Pico Playground の「USB Sound Card」サンプルを Rust と Embassy USB で書き替え、RP2350 上で安定して動作するかを検証することを目的としています。標準 USB オーディオドライバーとの互換性を目指しており、Pico 2 と Windows での確認内容は下記の「動作確認状況」を参照してください。
 
 旧 C 版の Pico SDK USB スタックを Embassy USB に置き換え、マスター音量に代えて左右独立の音量調整を実装しています。旧 C 版は現在のリポジトリには含まれていません。
 
